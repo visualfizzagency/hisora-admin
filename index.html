@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Hisora Admin</title>
+<link rel="icon" href="icon.png">
+<style>
+:root{--teal:#0A6B52;--emerald:#0EA371;--deep:#07332E;--gold:#F5C242;--bg:#F6F8F7;--ink:#122019;--mut:#5c6f68;--card:#fff;--line:#e2eae6}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:linear-gradient(135deg,var(--deep),var(--teal));color:#fff;padding:18px 20px;display:flex;align-items:center;gap:14px}
+header img{width:44px;height:44px;border-radius:12px}
+header h1{margin:0;font-size:22px}header p{margin:2px 0 0;opacity:.85;font-size:13px}
+header .sp{flex:1}
+button{font:inherit;cursor:pointer;border:0;border-radius:10px;padding:10px 16px;background:var(--emerald);color:#fff;font-weight:600}
+button.ghost{background:rgba(255,255,255,.15);color:#fff}
+button.plain{background:#eef4f1;color:var(--teal)}
+main{max-width:1100px;margin:0 auto;padding:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin-bottom:16px}
+.login{max-width:420px;margin:40px auto;text-align:center}
+.login input{width:100%;padding:12px;margin:6px 0;border:1px solid var(--line);border-radius:10px;font:inherit}
+.login button{width:100%;margin-top:8px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+.stat b{font-size:28px;display:block;color:var(--teal)}
+.stat span{color:var(--mut);font-size:13px}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.toolbar input{flex:1;min-width:200px;padding:11px;border:1px solid var(--line);border-radius:10px;font:inherit}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+td img{width:32px;height:32px;border-radius:50%;vertical-align:middle;margin-right:8px}
+.badge{background:#e9f5f0;color:var(--teal);border-radius:99px;padding:2px 9px;font-size:12px;font-weight:600}
+.mut{color:var(--mut)} .err{color:#b3261e} .hidden{display:none}
+@media(max-width:640px){th:nth-child(4),td:nth-child(4),th:nth-child(6),td:nth-child(6){display:none}}
+</style>
+</head>
+<body>
+<header>
+  <img src="icon.png" alt="Hisora">
+  <div><h1>Hisora Admin</h1><p>Owner only · users &amp; stats</p></div>
+  <div class="sp"></div>
+  <span id="who" class="hidden"></span>
+  <button id="logout" class="ghost hidden">Log out</button>
+</header>
+<main>
+  <section id="loginCard" class="card login">
+    <h2>Owner login</h2>
+    <p class="mut">Only the owner account can open this panel.</p>
+    <button id="googleBtn">Continue with Google</button>
+    <p class="mut">— or email —</p>
+    <input id="email" type="email" placeholder="Email" autocomplete="username">
+    <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+    <button id="emailBtn" class="plain">Log in with email</button>
+    <p id="loginErr" class="err"></p>
+    <button id="demoBtn" class="plain">Preview with sample data</button>
+  </section>
+
+  <section id="panel" class="hidden">
+    <div class="stats">
+      <div class="stat"><b id="sTotal">–</b><span>Total users</span></div>
+      <div class="stat"><b id="sToday">–</b><span>New today</span></div>
+      <div class="stat"><b id="sWeek">–</b><span>New this week</span></div>
+      <div class="stat"><b id="sActive">–</b><span>Active (7 days)</span></div>
+      <div class="stat"><b id="sGoogle">–</b><span>Google login</span></div>
+      <div class="stat"><b id="sEmail">–</b><span>Email login</span></div>
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <input id="q" type="search" placeholder="Search name or email…">
+        <button id="refresh" class="plain">Refresh</button>
+        <button id="csv" class="plain">Export CSV</button>
+      </div>
+      <p id="status" class="mut">Loading…</p>
+      <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>User</th><th>Email</th><th>Login</th><th>Joined</th><th>Last seen</th><th>App</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      </div>
+    </div>
+  </section>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, signOut, onAuthStateChanged }
+  from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import { getFirestore, collection, getDocs, query, orderBy, limit }
+  from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+// Client config only (same as in the Android app) — not a secret.
+// Real protection = Firestore rules (owner email) + login allowlist below.
+const firebaseConfig = {
+  apiKey: "AIzaSyAShz1K82on7tvSYN7CZd1zqK6FIj1mCcw",
+  authDomain: "hisora-dd6cd.firebaseapp.com",
+  projectId: "hisora-dd6cd",
+  storageBucket: "hisora-dd6cd.firebasestorage.app",
+  messagingSenderId: "913988644150"
+};
+const OWNERS = ["newmarketonlinebd@gmail.com", "hellomdayub@gmail.com"];
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const $ = id => document.getElementById(id);
+let users = [];
+
+const fmt = v => {
+  if (!v) return "—";
+  const d = v.toDate ? v.toDate() : new Date(v);
+  return isNaN(d) ? "—" : d.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});
+};
+const when = v => v?.toDate ? v.toDate() : (v ? new Date(v) : null);
+
+function render() {
+  const q = $("q").value.trim().toLowerCase();
+  const list = users.filter(u => !q || (u.name+" "+u.email).toLowerCase().includes(q));
+  $("rows").innerHTML = list.map(u => `<tr>
+    <td>${u.photo ? `<img src="${u.photo}" alt="">` : ""}<b>${u.name || "—"}</b></td>
+    <td>${u.email || "—"}</td>
+    <td><span class="badge">${u.provider || "—"}</span></td>
+    <td>${fmt(u.createdAt)}</td><td>${fmt(u.lastSeenAt)}</td>
+    <td class="mut">${u.platform || ""} ${u.appVersion || ""}</td></tr>`).join("")
+    || `<tr><td colspan="6" class="mut">No users yet.</td></tr>`;
+  const now = Date.now(), day = 864e5;
+  const joined = users.map(u => when(u.createdAt)).filter(Boolean);
+  const seen = users.map(u => when(u.lastSeenAt)).filter(Boolean);
+  $("sTotal").textContent = users.length;
+  $("sToday").textContent = joined.filter(d => now - d < day).length;
+  $("sWeek").textContent = joined.filter(d => now - d < 7*day).length;
+  $("sActive").textContent = seen.filter(d => now - d < 7*day).length;
+  $("sGoogle").textContent = users.filter(u => (u.provider||"").includes("google")).length;
+  $("sEmail").textContent = users.filter(u => (u.provider||"").includes("password") || (u.provider||"").includes("email")).length;
+}
+
+async function load() {
+  $("status").textContent = "Loading users…";
+  try {
+    const snap = await getDocs(query(collection(db, "users"), orderBy("createdAt", "desc"), limit(1000)));
+    users = snap.docs.map(d => ({ uid: d.id, ...d.data() }));
+    $("status").textContent = users.length
+      ? `${users.length} user(s) · updated ${new Date().toLocaleTimeString()}`
+      : "No user data yet — app profile sync (see SETUP) will fill this list as people log in.";
+  } catch (e) {
+    users = [];
+    $("status").innerHTML = `<span class="err">Could not read data (${e.code || e.message}).</span>
+      Firestore may not be created yet, or rules are not set — see SETUP steps.`;
+  }
+  render();
+}
+
+onAuthStateChanged(auth, user => {
+  const ok = user && OWNERS.includes((user.email || "").toLowerCase());
+  $("loginCard").classList.toggle("hidden", !!ok);
+  $("panel").classList.toggle("hidden", !ok);
+  $("logout").classList.toggle("hidden", !user);
+  $("who").classList.toggle("hidden", !user);
+  if (user) $("who").textContent = user.email;
+  if (user && !ok) $("loginErr").textContent = "This account is not the owner account.";
+  if (ok) load();
+});
+
+$("googleBtn").onclick = async () => {
+  $("loginErr").textContent = "";
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (e) { $("loginErr").textContent = e.code === "auth/unauthorized-domain"
+    ? "Domain not authorized yet — add visualfizzagency.github.io in Firebase Auth settings (SETUP step 2)."
+    : "Google login failed: " + (e.code || e.message); }
+};
+$("emailBtn").onclick = async () => {
+  $("loginErr").textContent = "";
+  try { await signInWithEmailAndPassword(auth, $("email").value.trim(), $("pass").value); }
+  catch (e) { $("loginErr").textContent = "Email login failed: " + (e.code || e.message); }
+};
+$("logout").onclick = () => signOut(auth);
+$("refresh").onclick = load;
+$("q").oninput = render;
+$("csv").onclick = () => {
+  const rows = [["uid","name","email","provider","joined","lastSeen","platform","appVersion"],
+    ...users.map(u => [u.uid,u.name||"",u.email||"",u.provider||"",fmt(u.createdAt),fmt(u.lastSeenAt),u.platform||"",u.appVersion||""])];
+  const blob = new Blob([rows.map(r => r.map(c => `"${String(c).replaceAll('"','""')}"`).join(",")).join("\n")], {type:"text/csv"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "hisora-users.csv"; a.click();
+};
+$("demoBtn").onclick = () => {
+  $("loginCard").classList.add("hidden"); $("panel").classList.remove("hidden");
+  const d = n => new Date(Date.now() - n*864e5);
+  users = [
+    {uid:"demo1",name:"Sample User",email:"sample@example.com",provider:"google.com",createdAt:d(0),lastSeenAt:d(0),platform:"Android",appVersion:"1.1.6"},
+    {uid:"demo2",name:"Demo Rahman",email:"demo@example.com",provider:"password",createdAt:d(3),lastSeenAt:d(1),platform:"Android",appVersion:"1.1.6"},
+    {uid:"demo3",name:"Test Akter",email:"test@example.com",provider:"google.com",createdAt:d(20),lastSeenAt:d(9),platform:"Android",appVersion:"1.1.5"}
+  ];
+  $("status").textContent = "Sample preview data — log in as owner to see real users.";
+  render();
+};
+</script>
+</body>
+</html>
